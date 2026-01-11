@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <title>All Cameras – TEAM AUTOMATONS</title>
+
+  <style>
+    :root {
+      --bg: #000;
+      --panel: #0a0a0a;
+      --neon: #00bfff;
+      --active: #00ff99;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: white;
+      font-family: "Times New Roman", Times, serif;
+      overflow: hidden;
+    }
+
+    /* ================= HEADER ================= */
+    .header {
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      border-bottom: 1px solid var(--neon);
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: 20px;
+    }
+
+    .back-btn {
+      position: absolute;
+      left: 12px;
+      padding: 6px 10px;
+      border: 1px solid var(--neon);
+      background: black;
+      color: white;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .stopwatch-display {
+      position: absolute;
+      left: 80px;
+      font-size: 16px;
+      font-weight: bold;
+      color: var(--neon);
+      padding: 4px 10px;
+      border: 1px solid var(--neon);
+      border-radius: 6px;
+    }
+
+    .gps-display {
+      position: absolute;
+      right: 12px;
+      font-size: 12px;
+      color: var(--neon);
+    }
+
+    /* ================= GRID CONTAINER ================= */
+    .wall {
+      height: calc(100vh - 56px);
+      width: 100vw;
+      padding: 8px;
+    }
+
+    /* ================= CAMERA GRID ================= */
+    .camera-grid {
+      height: 100%;
+      width: 100%;
+      display: grid;
+      gap: 8px;
+    }
+
+    /* ================= CAMERA TILE ================= */
+    .cam-card {
+      background: var(--panel);
+      border: 1px solid var(--neon);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .cam-card.active {
+      border: 2px solid var(--active);
+    }
+
+    /* Square frame */
+    .cam-frame {
+      flex: 1;
+      aspect-ratio: 1 / 1;
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    .cam-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    /* Label and controls */
+    .cam-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 8px;
+    }
+
+    .cam-card h3 {
+      margin: 0;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .capture-btn {
+      padding: 4px 8px;
+      border: 1px solid var(--neon);
+      background: black;
+      color: white;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 11px;
+    }
+
+    .capture-btn:hover {
+      background: rgba(0, 191, 255, 0.2);
+    }
+  </style>
+</head>
+
+<body>
+
+  <div class="header">
+    <button class="back-btn" onclick="window.location='/'">← Back</button>
+    <div class="stopwatch-display" id="stopwatch">00:00:00</div>
+    <h1>Camera Wall</h1>
+    <div class="gps-display" id="gpsDisplay">GPS: Loading...</div>
+  </div>
+
+  <div class="wall">
+    <div id="cameraGrid" class="camera-grid"></div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const currentCam = parseInt(params.get("camera"));
+
+    /* ===== STOPWATCH (Synced with localStorage) ===== */
+    function updateStopwatch() {
+      let swStartTime = localStorage.getItem('sw_startTime') ? parseInt(localStorage.getItem('sw_startTime')) : null;
+      let swElapsed = localStorage.getItem('sw_elapsed') ? parseInt(localStorage.getItem('sw_elapsed')) : 0;
+      let swRunning = localStorage.getItem('sw_running') === 'true';
+
+      let total = swElapsed;
+      if (swRunning && swStartTime) total += Date.now() - swStartTime;
+
+      const hrs = String(Math.floor(total / 3600000)).padStart(2, "0");
+      const mins = String(Math.floor((total % 3600000) / 60000)).padStart(2, "0");
+      const secs = String(Math.floor((total % 60000) / 1000)).padStart(2, "0");
+
+      document.getElementById("stopwatch").textContent = `${hrs}:${mins}:${secs}`;
+    }
+    setInterval(updateStopwatch, 1000);
+    updateStopwatch();
+
+    function computeGrid(n) {
+      const cols = Math.ceil(Math.sqrt(n));
+      const rows = Math.ceil(n / cols);
+      return { cols, rows };
+    }
+
+    // Update GPS coordinates
+    async function updateGPS() {
+      try {
+        const res = await fetch("/data");
+        const data = await res.json();
+        const gpsEl = document.getElementById("gpsDisplay");
+        gpsEl.textContent = `Lat: ${data.latitude} | Lon: ${data.longitude}`;
+      } catch (e) {
+        console.error("GPS fetch error:", e);
+      }
+    }
+
+    // Capture image from camera
+    function captureImage(camId, event) {
+      event.stopPropagation();
+      window.open("/capture/" + camId, "_blank");
+    }
+
+    async function loadCameras() {
+      const grid = document.getElementById("cameraGrid");
+      grid.innerHTML = "";
+
+      const res = await fetch("/available_cameras");
+      const data = await res.json();
+      const cams = data.cameras || [];
+
+      if (cams.length === 0) return;
+
+      const { cols, rows } = computeGrid(cams.length);
+
+      grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+      grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+
+      cams.forEach(cam => {
+        const card = document.createElement("div");
+        card.className = "cam-card";
+
+        if (cam.id === currentCam) {
+          card.classList.add("active");
+        }
+
+        const frame = document.createElement("div");
+        frame.className = "cam-frame";
+        frame.onclick = () => {
+          window.location.href = "/?camera=" + cam.id;
+        };
+
+        const img = document.createElement("img");
+        img.src = "/camera/" + cam.id;
+
+        frame.appendChild(img);
+
+        // Footer with label and capture button
+        const footer = document.createElement("div");
+        footer.className = "cam-footer";
+
+        const label = document.createElement("h3");
+        label.textContent = cam.label;
+
+        const captureBtn = document.createElement("button");
+        captureBtn.className = "capture-btn";
+        captureBtn.textContent = "📷 Capture";
+        captureBtn.onclick = (e) => captureImage(cam.id, e);
+
+        footer.appendChild(label);
+        footer.appendChild(captureBtn);
+
+        card.appendChild(frame);
+        card.appendChild(footer);
+        grid.appendChild(card);
+      });
+    }
+
+    loadCameras();
+    updateGPS();
+
+    // Update GPS every 2 seconds
+    setInterval(updateGPS, 2000);
+
+    /* Recompute layout on resize / zoom */
+    let resizeTimeout;
+    window.addEventListener("resize", () => {
+      clearTimeout(resizeTimeout);
+      resizeTimeout = setTimeout(loadCameras, 250);
+    });
+  </script>
+
+</body>
+
+</html>

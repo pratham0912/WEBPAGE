@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <title>TEAM AUTOMATONS BASE STATION</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+  <script>
+    const SELECTED_CAMERA = {{ selected_camera | int }};
+  </script>
+
+  <div class="page">
+
+    <!-- ================= HEADER ================= -->
+    <header class="header-grid">
+      <div class="card header-logo">
+        <img src="{{ url_for('static', filename='logo.jpeg') }}" alt="Logo" style="height:60px;">
+      </div>
+
+      <div class="card header-title">
+        <h1>TEAM AUTOMATONS BASE STATION</h1>
+      </div>
+
+      <div class="card header-gps">
+        <div><b>Latitude:</b> <span id="live-lat">--</span></div>
+        <div><b>Longitude:</b> <span id="live-lon">--</span></div>
+      </div>
+    </header>
+
+    <!-- ================= MAIN ================= -->
+    <section class="middle-grid">
+
+      <!-- ===== LEFT PANEL ===== -->
+      <aside class="left-panel">
+
+        <div class="card">
+          <h3>Astrobio Sensors</h3>
+          <div class="sensor-row">NPK <span id="s-NPK">--</span></div>
+          <div class="sensor-row">AHT21 <span id="s-AHT21">--</span></div>
+          <div class="sensor-row">MQ2 <span id="s-MQ2">--</span></div>
+          <div class="sensor-row">MQ7 <span id="s-MQ7">--</span></div>
+          <div class="sensor-row">BMP180 <span id="s-BMP180">--</span></div>
+        </div>
+
+        <div class="card">
+          <h3>Stopwatch</h3>
+          <div id="stopwatch">00:00:00</div>
+          <div style="margin-top:6px;">
+            <button id="swStart">Start</button>
+            <button id="swStop">Stop</button>
+            <button id="swReset">Reset</button>
+          </div>
+        </div>
+
+      </aside>
+
+      <!-- ===== CENTER CAMERA ===== -->
+      <section class="card camera-panel">
+        <h3>Camera Feed (Click to switch)</h3>
+
+        <!-- CLICKABLE CAMERA FEED -->
+        <a href="/all_cameras" title="Click to change camera">
+          <img id="mainFeed" class="main-feed" src="/camera/{{ selected_camera }}" alt="Camera Feed">
+        </a>
+
+        <div style="margin-top:6px;">
+          <button onclick="window.location='/capture/{{ selected_camera }}'">
+            Capture Image
+          </button>
+        </div>
+
+        <!-- ===== PANORAMA CONTROLS ===== -->
+        <div style="margin-top:8px;">
+          <button id="panoAddBtn">Add Frame</button>
+          <button id="panoStitchBtn">Capture Panorama</button>
+          <span id="panoCounter">Frames: 0</span>
+        </div>
+      </section>
+
+      <!-- ===== RIGHT PANEL ===== -->
+      <aside class="right-panel">
+        <div class="card">
+          <h3>Stored Coordinates</h3>
+          <div>Lat: <span id="latitude">--</span></div>
+          <div>Lon: <span id="longitude">--</span></div>
+          <button id="storeBtn">Store</button>
+        </div>
+      </aside>
+
+    </section>
+  </div>
+
+  <!-- ================= SCRIPTS ================= -->
+  <script>
+    /* ===== GPS ===== */
+    setInterval(() => {
+      fetch("/data")
+        .then(r => r.json())
+        .then(d => {
+          document.getElementById("live-lat").textContent = d.latitude;
+          document.getElementById("live-lon").textContent = d.longitude;
+          document.getElementById("latitude").textContent = d.latitude;
+          document.getElementById("longitude").textContent = d.longitude;
+        });
+    }, 1000);
+
+    /* ===== SENSORS ===== */
+    setInterval(() => {
+      fetch("/sensors")
+        .then(r => r.json())
+        .then(s => {
+          for (const k in s) {
+            const el = document.getElementById("s-" + k);
+            if (el) el.textContent = s[k];
+          }
+        });
+    }, 3000);
+
+    /* ===== STOPWATCH (Persisted with localStorage) ===== */
+    // Load saved state from localStorage
+    let swStartTime = localStorage.getItem('sw_startTime') ? parseInt(localStorage.getItem('sw_startTime')) : null;
+    let swElapsed = localStorage.getItem('sw_elapsed') ? parseInt(localStorage.getItem('sw_elapsed')) : 0;
+    let swRunning = localStorage.getItem('sw_running') === 'true';
+
+    // If timer was running when page was left, calculate elapsed time
+    if (swRunning && swStartTime) {
+      // Timer is still running from before
+    } else if (!swRunning) {
+      swStartTime = null;
+    }
+
+    function saveStopwatchState() {
+      localStorage.setItem('sw_startTime', swStartTime || '');
+      localStorage.setItem('sw_elapsed', swElapsed);
+      localStorage.setItem('sw_running', swRunning);
+    }
+
+    function updateStopwatch() {
+      let total = swElapsed;
+      if (swRunning && swStartTime) total += Date.now() - swStartTime;
+
+      const hrs = String(Math.floor(total / 3600000)).padStart(2, "0");
+      const mins = String(Math.floor((total % 3600000) / 60000)).padStart(2, "0");
+      const secs = String(Math.floor((total % 60000) / 1000)).padStart(2, "0");
+
+      document.getElementById("stopwatch").textContent =
+        `${hrs}:${mins}:${secs}`;
+    }
+    setInterval(updateStopwatch, 1000);
+    updateStopwatch(); // Show immediately on load
+
+    document.getElementById("swStart").onclick = () => {
+      if (!swRunning) {
+        swStartTime = Date.now();
+        swRunning = true;
+        saveStopwatchState();
+      }
+    };
+
+    document.getElementById("swStop").onclick = () => {
+      if (swRunning) {
+        swElapsed += Date.now() - swStartTime;
+        swRunning = false;
+        swStartTime = null;
+        saveStopwatchState();
+      }
+    };
+
+    document.getElementById("swReset").onclick = () => {
+      swElapsed = 0;
+      swRunning = false;
+      swStartTime = null;
+      saveStopwatchState();
+      updateStopwatch();
+    };
+
+
+    /* ===== PANORAMA ===== */
+    let panoFrames = 0;
+
+    document.getElementById("panoAddBtn").onclick = () => {
+      fetch(`/panorama/add/${SELECTED_CAMERA}`, { method: "POST" })
+        .then(r => r.json())
+        .then(d => {
+          panoFrames = d.frames;
+          document.getElementById("panoCounter").textContent =
+            "Frames: " + panoFrames;
+        });
+    };
+
+    document.getElementById("panoStitchBtn").onclick = () => {
+      if (panoFrames < 3) {
+        alert("Capture at least 3 frames");
+        return;
+      }
+      window.location = "/panorama/stitch";
+      panoFrames = 0;
+      document.getElementById("panoCounter").textContent = "Frames: 0";
+    };
+  </script>
+
+</body>
+
+</html>
