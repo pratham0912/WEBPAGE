@@ -13,15 +13,22 @@ app.secret_key = "team_automatons_secret_key"
 # ============================================================
 # Global state
 # ============================================================
-latest_data = {"latitude": "N/A", "longitude": "N/A"}
+latest_data = {
+    "latitude": "N/A", 
+    "longitude": "N/A",
+    "elevation": "N/A",
+    "direction": "N/A",
+    "accuracy": "1.5m"
+}
 saved_coords = []
 
+# Astrobio sensor data - will be updated from COM port
 astrobio_sensors = {
-    "NPK": "80 mg/kg",
-    "AHT21": "25°C / 58%",
-    "MQ2": "Clean air",
-    "MQ7": "Low CO",
-    "BMP180": "1012 hPa"
+    "NPK": "N/A",
+    "AHT21": "N/A",
+    "MQ2": "N/A",
+    "MQ7": "N/A",
+    "BMP180": "N/A"
 }
 
 # ============================================================
@@ -391,27 +398,88 @@ def init_webcams(max_index=10):
     time.sleep(0.5)
 
 
-
 # ============================================================
-# GPS
+# GPS Serial (COM7)
 # ============================================================
 try:
-    arduino = serial.Serial("COM6", 9600, timeout=1)
-except:
+    arduino = serial.Serial("COM7", 9600, timeout=1)
+    print(f"✅ GPS Serial established on COM7 (baud: 9600)")
+except Exception as e:
     arduino = None
+    print(f"❌ GPS Serial FAILED on COM7: {e}")
+
 
 def gps_thread():
     while True:
         try:
             if arduino and arduino.in_waiting:
                 line = arduino.readline().decode(errors="ignore")
+                # Parse GPS data - format may include: Latitude, Longitude, Elevation, Direction
                 if "Latitude" in line and "Longitude" in line:
                     p = line.split(",")
-                    latest_data["latitude"] = p[0].split(":")[-1].strip()
-                    latest_data["longitude"] = p[1].split(":")[-1].strip()
+                    for part in p:
+                        part = part.strip()
+                        if "Latitude" in part:
+                            latest_data["latitude"] = part.split(":")[-1].strip()
+                        elif "Longitude" in part:
+                            latest_data["longitude"] = part.split(":")[-1].strip()
+                        elif "Elevation" in part or "Altitude" in part or "Alt" in part:
+                            latest_data["elevation"] = part.split(":")[-1].strip()
+                        elif "Direction" in part or "Heading" in part or "Dir" in part:
+                            latest_data["direction"] = part.split(":")[-1].strip()
         except:
             pass
         time.sleep(0.5)
+
+
+# ============================================================
+# Astrobio Sensors Serial (COM8)
+# ============================================================
+try:
+    sensor_arduino = serial.Serial("COM8", 9600, timeout=1)
+    print(f"✅ Sensor Serial established on COM8 (baud: 9600)")
+except Exception as e:
+    sensor_arduino = None
+    print(f"❌ Sensor Serial FAILED on COM8: {e}")
+
+
+def sensor_thread():
+    """
+    Read astrobio sensor data from COM8.
+    Expected format examples:
+    - "NPK:80 mg/kg, AHT21:25°C/58%, MQ2:Clean, MQ7:Low, BMP180:1012hPa"
+    - "NPK:80, AHT21:25/58, MQ2:100, MQ7:50, BMP180:1012"
+    """
+    while True:
+        try:
+            if sensor_arduino and sensor_arduino.in_waiting:
+                line = sensor_arduino.readline().decode(errors="ignore").strip()
+                
+                # Parse sensor data - supports multiple formats
+                if line:
+                    parts = line.split(",")
+                    for part in parts:
+                        part = part.strip()
+                        if ":" in part:
+                            key, value = part.split(":", 1)
+                            key = key.strip().upper()
+                            value = value.strip()
+                            
+                            # Map to sensor keys
+                            if "NPK" in key:
+                                astrobio_sensors["NPK"] = value
+                            elif "AHT" in key or "TEMP" in key or "HUM" in key:
+                                astrobio_sensors["AHT21"] = value
+                            elif "MQ2" in key or "GAS" in key:
+                                astrobio_sensors["MQ2"] = value
+                            elif "MQ7" in key or "CO" in key:
+                                astrobio_sensors["MQ7"] = value
+                            elif "BMP" in key or "PRES" in key or "ALT" in key:
+                                astrobio_sensors["BMP180"] = value
+        except:
+            pass
+        time.sleep(0.5)
+
 
 # ============================================================
 # MJPEG generator - Improved
@@ -568,23 +636,97 @@ def panorama_stitch():
     if status != cv2.Stitcher_OK:
         return "Stitching failed", 500
 
-    cv2.putText(
-        pano,
-        f"Lat:{latest_data['latitude']} Lon:{latest_data['longitude']}",
-        (20, 40),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1,
-        (0, 0, 0),
-        2
-    )
+    # Get image dimensions
+    h, w = pano.shape[:2]
+    
+    # Ensure minimum 1:3 height-to-width ratio
+    min_width = h * 3
+    if w < min_width:
+        # Pad with black to achieve 1:3 ratio
+        pad_total = min_width - w
+        pad_left = pad_total // 2
+        pad_right = pad_total - pad_left
+        pano = cv2.copyMakeBorder(pano, 0, 0, pad_left, pad_right, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+        w = pano.shape[1]
+    
+    # Get current data from GPS module
+    lat = latest_data.get('latitude', 'N/A')
+    lon = latest_data.get('longitude', 'N/A')
+    elevation = latest_data.get('elevation', 'N/A')  # From GPS module
+    direction = latest_data.get('direction', 'N/A')  # From GPS module
+    accuracy = latest_data.get('accuracy', '1.5m')
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    
+    # Create semi-transparent overlay bar at bottom
+    overlay_height = 80
+    overlay = pano.copy()
+    cv2.rectangle(overlay, (0, h - overlay_height), (w, h), (0, 0, 0), -1)
+    pano = cv2.addWeighted(overlay, 0.7, pano, 0.3, 0)
+    
+    # Font settings
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    font_scale = 0.6
+    font_color = (255, 255, 255)  # White
+    thickness = 2
+    
+    # === GPS COORDINATES ===
+    gps_text = f"GPS: Lat {lat}, Lon {lon}"
+    cv2.putText(pano, gps_text, (20, h - 55), font, font_scale, font_color, thickness)
+    
+    # === ELEVATION (from GPS) ===
+    elev_text = f"Elev: {elevation}"
+    cv2.putText(pano, elev_text, (20, h - 30), font, font_scale, font_color, thickness)
+    
+    # === DIRECTION (from GPS) ===
+    dir_text = f"Dir: {direction}"
+    cv2.putText(pano, dir_text, (200, h - 30), font, font_scale, font_color, thickness)
+    
+    # === ACCURACY RANGE ===
+    accuracy_text = f"Accuracy: +/- {accuracy}"
+    cv2.putText(pano, accuracy_text, (380, h - 55), font, font_scale, font_color, thickness)
+    
+    # === TIMESTAMP ===
+    cv2.putText(pano, f"Captured: {timestamp}", (380, h - 30), font, font_scale, font_color, thickness)
+    
+    # === SCALE INDICATOR (larger, center-right of bottom bar) ===
+    scale_x = w - 200
+    scale_y = h - 35
+    scale_length = 150  # pixels - INCREASED
+    cv2.line(pano, (scale_x, scale_y), (scale_x + scale_length, scale_y), (0, 255, 255), 4)
+    cv2.line(pano, (scale_x, scale_y - 6), (scale_x, scale_y + 6), (0, 255, 255), 3)
+    cv2.line(pano, (scale_x + scale_length, scale_y - 6), (scale_x + scale_length, scale_y + 6), (0, 255, 255), 3)
+    cv2.putText(pano, "~1m", (scale_x + 55, scale_y - 10), font, 0.5, (0, 255, 255), 2)
+    
+    # === CARDINAL DIRECTIONS (compass at top-right) ===
+    compass_x = w - 60
+    compass_y = 60
+    compass_r = 40
+    
+    # Compass circle
+    cv2.circle(pano, (compass_x, compass_y), compass_r, (255, 255, 255), 2)
+    cv2.circle(pano, (compass_x, compass_y), compass_r - 2, (0, 0, 0), 1)
+    
+    # Cardinal directions
+    cv2.putText(pano, "N", (compass_x - 8, compass_y - compass_r - 5), font, 0.7, (0, 0, 255), 2)  # Red for North
+    cv2.putText(pano, "S", (compass_x - 6, compass_y + compass_r + 20), font, 0.6, (255, 255, 255), 1)
+    cv2.putText(pano, "E", (compass_x + compass_r + 8, compass_y + 5), font, 0.6, (255, 255, 255), 1)
+    cv2.putText(pano, "W", (compass_x - compass_r - 25, compass_y + 5), font, 0.6, (255, 255, 255), 1)
+    
+    # Compass needle (pointing up = North)
+    cv2.arrowedLine(pano, (compass_x, compass_y + 15), (compass_x, compass_y - 25), (0, 0, 255), 2, tipLength=0.4)
+    
+    # === ASPECT RATIO INDICATOR (far right bottom) ===
+    ratio_text = f"Ratio 1:{round(w/h, 1)}"
+    cv2.putText(pano, ratio_text, (w - 120, h - 55), font, 0.5, (0, 255, 255), 1)
 
-    _, buf = cv2.imencode(".jpg", pano)
+    _, buf = cv2.imencode(".jpg", pano, [cv2.IMWRITE_JPEG_QUALITY, 95])
     return send_file(
         io.BytesIO(buf.tobytes()),
         mimetype="image/jpeg",
         as_attachment=True,
         download_name="panorama.jpg"
     )
+
 
 # ============================================================
 # Data APIs
@@ -683,6 +825,7 @@ if __name__ == "__main__":
     print(f"🎥 OpenCV version: {cv2.__version__}")
 
     threading.Thread(target=gps_thread, daemon=True).start()
+    threading.Thread(target=sensor_thread, daemon=True).start()
 
     init_webcams()  # Initialize all webcams
 

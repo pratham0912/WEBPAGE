@@ -5,6 +5,9 @@
   <meta charset="UTF-8">
   <title>TEAM AUTOMATONS BASE STATION</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1"></script>
 </head>
 
 <body>
@@ -18,7 +21,8 @@
     <!-- ================= HEADER ================= -->
     <header class="header-grid">
       <div class="card header-logo">
-        <img src="{{ url_for('static', filename='logo.jpeg') }}" alt="Logo" style="height:60px;">
+        <img src="{{ url_for('static', filename='logo.jpeg') }}" alt="Logo"
+          style="height:60px; width:auto; object-fit:contain;">
       </div>
 
       <div class="card header-title">
@@ -26,8 +30,8 @@
       </div>
 
       <div class="card header-gps">
-        <div><b>Latitude:</b> <span id="live-lat">--</span></div>
-        <div><b>Longitude:</b> <span id="live-lon">--</span></div>
+        <div><b>Lat:</b> <span id="live-lat">--</span> | <b>Lon:</b> <span id="live-lon">--</span></div>
+        <div><b>Elev:</b> <span id="live-elev">--</span> | <b>Dir:</b> <span id="live-dir">--</span></div>
       </div>
     </header>
 
@@ -83,29 +87,125 @@
 
       <!-- ===== RIGHT PANEL ===== -->
       <aside class="right-panel">
-        <div class="card">
-          <h3>Stored Coordinates</h3>
-          <div>Lat: <span id="latitude">--</span></div>
-          <div>Lon: <span id="longitude">--</span></div>
-          <button id="storeBtn">Store</button>
+        <div class="card" style="overflow-y:auto; max-height:calc(100vh - 150px);">
+          <h3>Current GPS</h3>
+          <div style="font-size:12px;">Lat: <span id="latitude">--</span></div>
+          <div style="font-size:12px;">Lon: <span id="longitude">--</span></div>
+          <button id="storeBtn" style="margin-top:6px;">📍 Store</button>
+          <button id="clearStoredBtn" style="font-size:10px;">🗑️ Clear</button>
+
+          <h3 style="margin-top:8px;">Stored List</h3>
+          <div id="storedList" style="max-height:80px; overflow-y:auto; font-size:11px;"></div>
+
+          <h3 style="margin-top:8px;">GPS Plot</h3>
+          <canvas id="gpsChart" style="width:100%; height:150px;"></canvas>
         </div>
       </aside>
 
     </section>
   </div>
 
+  <!-- ===== STORE COORDINATES MODAL ===== -->
+  <div id="storeModal"
+    style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.8); z-index:10000; align-items:center; justify-content:center;">
+    <div
+      style="background:#111; border:2px solid #00bfff; border-radius:12px; padding:20px; width:320px; max-width:90%;">
+      <h3 style="margin:0 0 15px 0; color:#00bfff; text-align:center;">📍 Store Coordinates</h3>
+
+      <div style="margin-bottom:12px;">
+        <label style="font-size:12px; color:#888;">GPS Coordinates:</label>
+        <div style="font-size:14px; color:#fff; margin-top:4px;">
+          Lat: <span id="modalLat">--</span>, Lon: <span id="modalLon">--</span>
+        </div>
+      </div>
+
+      <div style="margin-bottom:12px;">
+        <label style="font-size:12px; color:#888;">Cone Color:</label>
+        <div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;">
+          <label style="cursor:pointer;"><input type="radio" name="coneColor" value="#ff0000" checked> <span
+              style="color:#ff0000;">🔴 Red</span></label>
+          <label style="cursor:pointer;"><input type="radio" name="coneColor" value="#00ff00"> <span
+              style="color:#00ff00;">🟢 Green</span></label>
+          <label style="cursor:pointer;"><input type="radio" name="coneColor" value="#0000ff"> <span
+              style="color:#0000ff;">🔵 Blue</span></label>
+          <label style="cursor:pointer;"><input type="radio" name="coneColor" value="#ffff00"> <span
+              style="color:#ffff00;">🟡 Yellow</span></label>
+          <label style="cursor:pointer;"><input type="radio" name="coneColor" value="#ff00ff"> <span
+              style="color:#ff00ff;">🟣 Purple</span></label>
+          <label style="cursor:pointer;"><input type="radio" name="coneColor" value="#00ffff"> <span
+              style="color:#00ffff;">🔷 Cyan</span></label>
+        </div>
+      </div>
+
+      <div style="margin-bottom:12px;">
+        <label style="font-size:12px; color:#888;">Type:</label>
+        <div style="display:flex; gap:20px; margin-top:6px;">
+          <label style="cursor:pointer;"><input type="radio" name="coordType" value="pickup" checked> 📦 Pickup</label>
+          <label style="cursor:pointer;"><input type="radio" name="coordType" value="delivery"> 🚚 Delivery</label>
+        </div>
+      </div>
+
+      <div style="margin-bottom:15px;">
+        <label style="font-size:12px; color:#888;">Description:</label>
+        <input type="text" id="coordDescription" placeholder="Enter description..."
+          style="width:100%; padding:8px; margin-top:6px; background:#222; border:1px solid #00bfff; border-radius:6px; color:#fff; font-size:13px;">
+      </div>
+
+      <div style="display:flex; gap:10px; justify-content:center;">
+        <button id="confirmStoreBtn" style="background:#007bff; border:none; padding:10px 20px;">✅ Store</button>
+        <button id="cancelStoreBtn" style="background:#333; border:1px solid #666; padding:10px 20px;">❌ Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= SCRIPTS ================= -->
   <script>
+    /* ===== DUMMY GPS SIMULATION ===== */
+    // Simulate moving GPS when no real GPS is available
+    let dummyLat = 28.6139;
+    let dummyLon = 77.2090;
+    let dummyStep = 0;
+
+    function generateDummyGps() {
+      // Create a moving pattern (small increments)
+      dummyStep++;
+      dummyLat = 28.6139 + (Math.sin(dummyStep * 0.1) * 0.001);
+      dummyLon = 77.2090 + (Math.cos(dummyStep * 0.1) * 0.001);
+      return {
+        latitude: dummyLat.toFixed(6),
+        longitude: dummyLon.toFixed(6)
+      };
+    }
+
     /* ===== GPS ===== */
     setInterval(() => {
       fetch("/data")
         .then(r => r.json())
         .then(d => {
-          document.getElementById("live-lat").textContent = d.latitude;
-          document.getElementById("live-lon").textContent = d.longitude;
-          document.getElementById("latitude").textContent = d.latitude;
-          document.getElementById("longitude").textContent = d.longitude;
-        });
+          let lat = d.latitude;
+          let lon = d.longitude;
+          let elev = d.elevation || 'N/A';
+          let dir = d.direction || 'N/A';
+          let acc = d.accuracy || '1.5m';
+
+          // Check if GPS data is invalid/unavailable
+          if (!lat || !lon || lat === 'N/A' || lon === 'N/A' || lat === '--' || lon === '--') {
+            // Use dummy GPS instead
+            const dummy = generateDummyGps();
+            lat = dummy.latitude + ' (demo)';
+            lon = dummy.longitude + ' (demo)';
+            elev = '220m (demo)';
+            dir = '045° (demo)';
+          }
+
+          document.getElementById("live-lat").textContent = lat;
+          document.getElementById("live-lon").textContent = lon;
+          document.getElementById("live-elev").textContent = elev;
+          document.getElementById("live-dir").textContent = dir;
+          document.getElementById("latitude").textContent = lat;
+          document.getElementById("longitude").textContent = lon;
+        })
+        .catch(err => console.log("GPS fetch error:", err));
     }, 1000);
 
     /* ===== SENSORS ===== */
@@ -200,6 +300,245 @@
       window.location = "/panorama/stitch";
       panoFrames = 0;
       document.getElementById("panoCounter").textContent = "Frames: 0";
+    };
+
+    /* ===== STORE COORDINATES ===== */
+    // Load stored coordinates from localStorage
+    let storedCoords = JSON.parse(localStorage.getItem('stored_coords') || '[]');
+
+    function renderStoredList() {
+      const list = document.getElementById('storedList');
+      if (storedCoords.length === 0) {
+        list.innerHTML = '<div style="color:#666;">No coordinates stored</div>';
+        return;
+      }
+      list.innerHTML = storedCoords.map((c, i) => {
+        const icon = c.type === 'delivery' ? '🚚' : '📦';
+        const colorDot = `<span style="color:${c.color || '#00bfff'};">●</span>`;
+        return `<div style="border-bottom:1px solid #333; padding:3px 0;">
+          ${colorDot} #${i + 1} ${icon} ${c.time}<br>
+          <small style="color:#888;">${c.description || ''}</small>
+        </div>`;
+      }).join('');
+    }
+    renderStoredList();
+
+    /* ===== GPS CHART WITH ARROWS ===== */
+    // Custom plugin to draw arrows on line segments
+    const arrowPlugin = {
+      id: 'arrowPlugin',
+      afterDatasetsDraw(chart) {
+        const ctx = chart.ctx;
+        const dataset = chart.data.datasets[0];
+        const meta = chart.getDatasetMeta(0);
+
+        if (meta.data.length < 2) return;
+
+        ctx.save();
+        ctx.strokeStyle = '#00bfff';
+        ctx.fillStyle = '#00bfff';
+        ctx.lineWidth = 2;
+
+        for (let i = 0; i < meta.data.length - 1; i++) {
+          const start = meta.data[i];
+          const end = meta.data[i + 1];
+
+          const dx = end.x - start.x;
+          const dy = end.y - start.y;
+          const angle = Math.atan2(dy, dx);
+          const len = Math.sqrt(dx * dx + dy * dy);
+
+          if (len < 10) continue;
+
+          // Draw arrow at midpoint of segment
+          const midX = (start.x + end.x) / 2;
+          const midY = (start.y + end.y) / 2;
+          const arrowSize = 6;
+
+          ctx.beginPath();
+          ctx.moveTo(midX + arrowSize * Math.cos(angle), midY + arrowSize * Math.sin(angle));
+          ctx.lineTo(midX - arrowSize * Math.cos(angle - Math.PI / 6), midY - arrowSize * Math.sin(angle - Math.PI / 6));
+          ctx.lineTo(midX - arrowSize * Math.cos(angle + Math.PI / 6), midY - arrowSize * Math.sin(angle + Math.PI / 6));
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    };
+
+    const ctx = document.getElementById('gpsChart').getContext('2d');
+    const gpsChart = new Chart(ctx, {
+      type: 'line',
+      plugins: [arrowPlugin],
+      data: {
+        datasets: [{
+          label: 'GPS Path',
+          data: storedCoords.map(c => ({
+            x: parseFloat(String(c.lon).replace(' (demo)', '').replace('(demo)', '')),
+            y: parseFloat(String(c.lat).replace(' (demo)', '').replace('(demo)', ''))
+          })),
+          backgroundColor: '#00bfff',
+          borderColor: '#007bff',
+          pointBackgroundColor: '#00bfff',
+          pointBorderColor: '#fff',
+          pointRadius: 6,
+          pointHoverRadius: 8,
+          borderWidth: 2,
+          fill: false,
+          tension: 0,
+          showLine: true
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        parsing: false,
+        normalized: true,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: (ctx) => {
+                const idx = ctx[0].dataIndex;
+                const coord = storedCoords[idx];
+                const icon = coord?.type === 'delivery' ? '🚚' : '📦';
+                return `${icon} #${idx + 1}: ${coord?.description || 'No description'}`;
+              },
+              label: (ctx) => {
+                return `Lat: ${ctx.parsed.y.toFixed(6)}, Lon: ${ctx.parsed.x.toFixed(6)}`;
+              }
+            }
+          },
+          zoom: {
+            pan: {
+              enabled: true,
+              mode: 'xy',
+              modifierKey: null
+            },
+            zoom: {
+              wheel: { enabled: true },
+              pinch: { enabled: true },
+              mode: 'xy'
+            }
+          }
+        },
+        scales: {
+          x: {
+            type: 'linear',
+            title: { display: true, text: 'Lon', color: '#00bfff', font: { size: 9 } },
+            ticks: { color: '#888', font: { size: 7 } },
+            grid: { color: '#333' }
+          },
+          y: {
+            type: 'linear',
+            title: { display: true, text: 'Lat', color: '#00bfff', font: { size: 9 } },
+            ticks: { color: '#888', font: { size: 7 } },
+            grid: { color: '#333' }
+          }
+        }
+      }
+    });
+
+    function updateChart() {
+      // Update chart with individual colored points
+      // Strip "(demo)" from coordinates before parsing
+      const data = storedCoords.map(c => ({
+        x: parseFloat(String(c.lon).replace(' (demo)', '').replace('(demo)', '')),
+        y: parseFloat(String(c.lat).replace(' (demo)', '').replace('(demo)', ''))
+      }));
+      const colors = storedCoords.map(c => c.color || '#00bfff');
+      const pointStyles = storedCoords.map(c => c.type === 'delivery' ? 'triangle' : 'circle');
+      const radii = storedCoords.map(c => c.type === 'delivery' ? 8 : 6);
+
+      gpsChart.data.datasets[0].data = data;
+      gpsChart.data.datasets[0].pointBackgroundColor = colors;
+      gpsChart.data.datasets[0].pointBorderColor = colors;
+      gpsChart.data.datasets[0].pointStyle = pointStyles;
+      gpsChart.data.datasets[0].pointRadius = radii;
+      gpsChart.update();
+    }
+
+
+    /* ===== TOAST NOTIFICATION ===== */
+    function showToast(message, isError = false) {
+      const toast = document.createElement('div');
+      toast.className = 'toast';
+      toast.textContent = message;
+      if (isError) toast.style.borderColor = '#ff4444';
+      document.body.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 2000);
+    }
+
+
+    function getGpsCoordinates() {
+      let latText = document.getElementById('latitude').textContent;
+      let lonText = document.getElementById('longitude').textContent;
+
+      // Check if it's dummy GPS (contains "(demo)")
+      const isDummy = latText.includes('(demo)') || lonText.includes('(demo)');
+
+      // Extract just the numeric part (remove " (demo)" if present)
+      const lat = latText.replace(' (demo)', '').trim();
+      const lon = lonText.replace(' (demo)', '').trim();
+
+      return { lat, lon, isDummy };
+    }
+
+    /* ===== MODAL HANDLING ===== */
+    const modal = document.getElementById('storeModal');
+
+    document.getElementById('storeBtn').onclick = () => {
+      const gps = getGpsCoordinates();
+      document.getElementById('modalLat').textContent = gps.lat + (gps.isDummy ? ' (demo)' : '');
+      document.getElementById('modalLon').textContent = gps.lon + (gps.isDummy ? ' (demo)' : '');
+      document.getElementById('coordDescription').value = '';
+      modal.style.display = 'flex';
+    };
+
+    document.getElementById('cancelStoreBtn').onclick = () => {
+      modal.style.display = 'none';
+    };
+
+    document.getElementById('confirmStoreBtn').onclick = () => {
+      const gps = getGpsCoordinates();
+      const color = document.querySelector('input[name="coneColor"]:checked').value;
+      const type = document.querySelector('input[name="coordType"]:checked').value;
+      const description = document.getElementById('coordDescription').value || 'No description';
+
+      const now = new Date();
+      const time = now.toLocaleTimeString();
+
+      storedCoords.push({
+        lat: gps.lat,
+        lon: gps.lon,
+        time,
+        color,
+        type,
+        description,
+        isDummy: gps.isDummy
+      });
+
+      localStorage.setItem('stored_coords', JSON.stringify(storedCoords));
+      renderStoredList();
+      updateChart();
+      modal.style.display = 'none';
+      showToast(`✅ ${type === 'pickup' ? '📦 Pickup' : '🚚 Delivery'} stored!`);
+    };
+
+    // Close modal on backdrop click
+    modal.onclick = (e) => {
+      if (e.target === modal) modal.style.display = 'none';
+    };
+
+    document.getElementById('clearStoredBtn').onclick = () => {
+      storedCoords = [];
+      localStorage.setItem('stored_coords', JSON.stringify(storedCoords));
+      renderStoredList();
+      updateChart();
+      showToast('🗑️ All coordinates cleared');
     };
   </script>
 
